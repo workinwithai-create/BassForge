@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BassForge — Next Level</title>
+<title>BassForge — Elevated Next Level</title>
 <style>
 :root { --bg:#0a0a0c; --panel:#141418; --accent:#ff4d4d; --accent2:#4d9fff; --text:#eee; --dim:#888; }
 * { box-sizing: border-box; }
@@ -22,7 +22,7 @@ button.ghost { background: transparent; }
 #playhead { height: 100%; background: linear-gradient(90deg, var(--accent2), var(--accent)); width: 0%; }
 .chair { background: var(--panel); padding: 12px; border-radius: 8px; margin: 12px 0; }
 .steps { display: flex; gap: 3px; flex-wrap: wrap; margin-top: 8px; }
-.step { width: 28px; height: 28px; background: #222; border-radius: 3px; cursor: pointer; transition: background 0.1s; }
+.step { width: 28px; height: 28px; background: #222; border-radius: 3px; cursor: pointer; transition: background 0.1s, opacity 0.1s; }
 .step.on { background: var(--accent2); }
 .step:hover { outline: 1px solid #555; }
 #tap-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.92); display: flex; align-items: center; justify-content: center; font-size: 1.5rem; cursor: pointer; z-index: 100; text-align: center; padding: 20px; }
@@ -34,8 +34,8 @@ button.ghost { background: transparent; }
 <body>
 <div id="tap-overlay">Tap to start audio<br><small style="font-size:0.7em;color:#aaa">Unlocks AudioContext + Web MIDI</small></div>
 
-<h1>BassForge <span style="color:var(--accent)">Next</span></h1>
-<p class="sub">Chord-aware bassline desk. Your BPM · key · 4-chords first. Live MIDI keyboard. Exact DAW-grid exports.</p>
+<h1>BassForge <span style="color:var(--accent)">Elevated</span></h1>
+<p class="sub">Chord-aware bassline desk. Per-step velocity · live lowpass · swing (playback) · exact DAW-grid exports. Your BPM · key · 4-chords first.</p>
 
 <div id="status">Loading bass samples…</div>
 
@@ -46,6 +46,8 @@ button.ghost { background: transparent; }
   </select></label>
   <label>Chords <input id="chords" type="text" value="Am F C G" style="width:180px"></label>
   <label>Bars <select id="bars"><option>4</option><option selected>8</option><option>16</option></select></label>
+  <label>Swing <input id="swing" type="range" min="0" max="60" value="0"> <span id="swing-val">0%</span></label>
+  <label>Filter <input id="filter" type="range" min="200" max="4000" value="800" style="width:100px"></label>
   <span id="midi-status" class="midi-status">MIDI: waiting…</span>
 </div>
 
@@ -62,7 +64,7 @@ button.ghost { background: transparent; }
 <div id="grids"></div>
 
 <div class="note">
-  iOS: silent switch mutes Web Audio. Hardware MIDI keyboard required for live play (on-screen grid is fallback). Samples pinned @d58301e4. Free.
+  iOS: silent switch mutes Web Audio. Hardware MIDI keyboard required for live play (on-screen grid is fallback). Click steps to cycle velocity (100% / 70% / 40% / off). Swing applies only in live playback; exports stay on the exact grid. Samples pinned @d58301e4. Free.
 </div>
 
 <script src="app.js"></script>
