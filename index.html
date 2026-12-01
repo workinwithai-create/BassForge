@@ -2,50 +2,69 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>BassForge</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BassForge — Next Level</title>
 <style>
-body { font-family: system-ui, sans-serif; background: #0a0a0a; color: #eee; margin: 20px; max-width: 800px; }
-button { padding: 10px 16px; margin: 4px; background: #222; color: white; border: 1px solid #444; cursor: pointer; border-radius: 4px; }
+:root { --bg:#0a0a0c; --panel:#141418; --accent:#ff4d4d; --accent2:#4d9fff; --text:#eee; --dim:#888; }
+* { box-sizing: border-box; }
+body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 16px; max-width: 900px; margin-inline: auto; }
+h1 { font-size: 1.8rem; margin: 0 0 4px; letter-spacing: -0.5px; }
+.sub { color: var(--dim); font-size: 0.9rem; margin-bottom: 16px; }
+#status { background: var(--panel); padding: 10px 12px; border-radius: 6px; margin: 12px 0; min-height: 1.4em; border-left: 3px solid var(--accent); }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0; }
+label { font-size: 0.85rem; color: var(--dim); }
+input, select { background: #111; color: var(--text); border: 1px solid #333; padding: 6px 8px; border-radius: 4px; }
+button { background: #222; color: white; border: 1px solid #444; padding: 10px 16px; border-radius: 6px; cursor: pointer; font-weight: 500; }
 button:hover { background: #333; }
-input, select { padding: 6px; margin: 4px; background: #111; color: #eee; border: 1px solid #333; }
-#status { margin: 12px 0; padding: 8px; background: #1a1a1a; border-radius: 4px; }
-.missing { color: #f66; font-weight: bold; }
-#playhead { height: 4px; background: #0f0; width: 0%; transition: width 0.05s; }
-.chair { margin: 10px 0; padding: 10px; background: #111; border-radius: 4px; }
-.steps { display: flex; gap: 2px; margin-top: 6px; }
-.step { width: 24px; height: 24px; background: #222; border-radius: 2px; cursor: pointer; }
-.step.on { background: #6cf; }
-label { margin-right: 12px; }
-#tap-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: flex; align-items: center; justify-content: center; font-size: 1.4em; cursor: pointer; z-index: 100; }
+button.primary { background: var(--accent); border-color: var(--accent); }
+button.ghost { background: transparent; }
+#playhead-container { background: #222; height: 8px; border-radius: 4px; margin: 12px 0; overflow: hidden; }
+#playhead { height: 100%; background: linear-gradient(90deg, var(--accent2), var(--accent)); width: 0%; }
+.chair { background: var(--panel); padding: 12px; border-radius: 8px; margin: 12px 0; }
+.steps { display: flex; gap: 3px; flex-wrap: wrap; margin-top: 8px; }
+.step { width: 28px; height: 28px; background: #222; border-radius: 3px; cursor: pointer; transition: background 0.1s; }
+.step.on { background: var(--accent2); }
+.step:hover { outline: 1px solid #555; }
+#tap-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.92); display: flex; align-items: center; justify-content: center; font-size: 1.5rem; cursor: pointer; z-index: 100; text-align: center; padding: 20px; }
+.midi-status { font-size: 0.8rem; color: var(--accent2); margin-left: 8px; }
+.missing { color: #f66; font-weight: 600; }
+.note { font-size: 0.8rem; color: var(--dim); margin-top: 20px; }
 </style>
 </head>
 <body>
-<div id="tap-overlay">Tap to start audio</div>
-<h1>BassForge</h1>
-<p>Bassline companion desk. Your BPM, key, and chords first. Live changes. Export that drops on the DAW grid.</p>
-<div id="status">Loading...</div>
-<div>
-  <label>BPM (60-180): <input id="bpm" type="number" min="60" max="180" value="92"></label>
-  <label>Key: <select id="key">
-    <option>C</option><option>C#</option><option>D</option><option>D#</option><option>E</option>
-    <option>F</option><option>F#</option><option>G</option><option>G#</option><option>A</option>
-    <option>A#</option><option>B</option>
+<div id="tap-overlay">Tap to start audio<br><small style="font-size:0.7em;color:#aaa">Unlocks AudioContext + Web MIDI</small></div>
+
+<h1>BassForge <span style="color:var(--accent)">Next</span></h1>
+<p class="sub">Chord-aware bassline desk. Your BPM · key · 4-chords first. Live MIDI keyboard. Exact DAW-grid exports.</p>
+
+<div id="status">Loading bass samples…</div>
+
+<div class="controls">
+  <label>BPM <input id="bpm" type="number" min="60" max="180" value="92" style="width:70px"></label>
+  <label>Key <select id="key">
+    <option>Am</option><option>C</option><option>F</option><option>G</option><option>Dm</option><option>Em</option>
   </select></label>
-  <label>Chords (4): <input id="chords" type="text" value="Am F C G" style="width:160px"></label>
-  <label>Bars: <select id="bars"><option>4</option><option selected>8</option><option>16</option></select></label>
+  <label>Chords <input id="chords" type="text" value="Am F C G" style="width:180px"></label>
+  <label>Bars <select id="bars"><option>4</option><option selected>8</option><option>16</option></select></label>
+  <span id="midi-status" class="midi-status">MIDI: waiting…</span>
 </div>
+
 <div>
-  <button id="play">Play</button>
+  <button id="play" class="primary">Play</button>
   <button id="stop">Stop</button>
-  <button id="export-wav">Export WAV</button>
-  <button id="export-tail">Export with tail</button>
-  <button id="export-midi">Export MIDI</button>
+  <button id="export-wav" class="ghost">Export WAV</button>
+  <button id="export-tail" class="ghost">WAV + tail</button>
+  <button id="export-midi" class="ghost">Export MIDI</button>
 </div>
-<div id="playhead-container" style="margin:10px 0; background:#222; height:6px; border-radius:3px; position:relative;">
-  <div id="playhead"></div>
-</div>
+
+<div id="playhead-container"><div id="playhead"></div></div>
+
 <div id="grids"></div>
-<p style="font-size:0.85em; color:#888;">iOS: silent switch mutes Web Audio. Hardware MIDI supported (on-screen fallback).</p>
+
+<div class="note">
+  iOS: silent switch mutes Web Audio. Hardware MIDI keyboard required for live play (on-screen grid is fallback). Samples pinned @d58301e4. Free.
+</div>
+
 <script src="app.js"></script>
 </body>
 </html>
