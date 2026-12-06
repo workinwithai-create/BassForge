@@ -1,6 +1,6 @@
-// BassForge — Complete WorkinWithAI Audio Engine ship-gate
-// Chord-aware bassline desk. Free.
-// Samples pinned to PreEight@d58301e4a494555f411a2afbc448b724136eee76
+// BassForge — Next Level v2
+// Full WorkinWithAI Audio Engine ship-gate + fixed exports + real MIDI instrument
+// Samples pinned: PreEight@d58301e4a494555f411a2afbc448b724136eee76
 
 const SAMPLE_BASE = 'https://cdn.jsdelivr.net/gh/workinwithai-create/PreEight@d58301e4a494555f411a2afbc448b724136eee76/public/samples/';
 
@@ -14,15 +14,18 @@ const SCHEDULE_AHEAD = 0.12;
 const SAMPLE_RATE = 48000;
 
 let audioCtx = null;
-let masterGain, compressor, bassGain, bassFilter;
-let samples = {}; // ArrayBuffers
-let buffers = {}; // decoded AudioBuffers
+let compressor, bassGain, bassFilter;
+let samples = {};
+let buffers = {};
 let nextStepTime = 0;
 let currentStep = 0;
 let timerId = null;
 let isPlaying = false;
 let activeSources = [];
 let playheadRaf = null;
+let midiNotes = new Map(); // note -> source for live MIDI
+
+const BASE_KEY_ROOT = 57; // Am
 
 const state = {
   bpm: 92,
@@ -55,15 +58,22 @@ function closestBassSample(targetMidi) {
   return best || { name: 'A2', midi: 45, detune: 0 };
 }
 
-function parseChord(chord) {
+function parseChordRoot(chord) {
   const rootMap = { 'A':57, 'Am':57, 'B':59, 'Bm':59, 'C':60, 'Cm':60, 'D':62, 'Dm':62, 'E':64, 'Em':64, 'F':65, 'Fm':65, 'G':67, 'Gm':67 };
   return rootMap[chord] || 57;
 }
 
+function getTransposedRoot(step) {
+  const bar = Math.floor(step / 16);
+  const chord = state.chords[bar % state.chords.length];
+  const baseRoot = parseChordRoot(chord);
+  const keyOffset = parseChordRoot(state.key) - BASE_KEY_ROOT;
+  return baseRoot + keyOffset;
+}
+
 function getChordAtStep(step) {
   const bar = Math.floor(step / 16);
-  const chordIdx = bar % state.chords.length;
-  return state.chords[chordIdx];
+  return state.chords[bar % state.chords.length];
 }
 
 async function loadSamples() {
@@ -77,8 +87,7 @@ async function loadSamples() {
       const url = SAMPLE_BASE + 'bass/' + name + '.mp3';
       const res = await fetch(url);
       if (!res.ok) throw new Error(name);
-      const ab = await res.arrayBuffer();
-      samples[name] = ab;
+      samples[name] = await res.arrayBuffer();
       loaded++;
       status.textContent = `Loading bass samples… ${loaded}/${names.length}`;
     } catch (e) {
@@ -90,7 +99,6 @@ async function loadSamples() {
     status.innerHTML = `<span class="missing">Missing instruments: bass (${missing.join(', ')})</span>`;
     throw new Error('missing samples');
   }
-
   status.textContent = 'Samples loaded. Tap to start audio.';
 }
 
@@ -100,41 +108,40 @@ function decodeAll() {
   ));
 }
 
-function scheduleStep(step, time) {
-  if (state.mute) return;
-  const vel = state.pattern[step] || 0;
-  if (vel === 0) return;
-
-  const chord = getChordAtStep(step);
-  const rootMidi = parseChord(chord);
-  const sample = closestBassSample(rootMidi);
-  if (!buffers[sample.name]) return;
+function playBassNote(time, midiNote, vel, duration) {
+  if (state.mute) return null;
+  const sample = closestBassSample(midiNote);
+  if (!buffers[sample.name]) return null;
 
   const source = audioCtx.createBufferSource();
   source.buffer = buffers[sample.name];
   source.detune.value = sample.detune;
 
   const gain = audioCtx.createGain();
-  const envGain = vel / 100;
+  const env = (vel / 127) * state.gain;
   gain.gain.setValueAtTime(0, time);
-  gain.gain.linearRampToValueAtTime(envGain * state.gain, time + 0.01);
-  const stepDur = 60 / state.bpm / 4;
-  const noteLen = stepDur * 1.5;
-  gain.gain.setValueAtTime(envGain * state.gain, time + noteLen - 0.02);
-  gain.gain.linearRampToValueAtTime(0, time + noteLen);
+  gain.gain.linearRampToValueAtTime(env, time + 0.008);
+  gain.gain.setValueAtTime(env, time + duration - 0.012);
+  gain.gain.linearRampToValueAtTime(0, time + duration);
 
   source.connect(gain);
   gain.connect(bassFilter);
-  bassFilter.connect(bassGain);
-  bassGain.connect(compressor);
-
   source.start(time);
-  source.stop(time + noteLen + 0.05);
+  source.stop(time + duration + 0.02);
   activeSources.push(source);
   source.onended = () => {
     const i = activeSources.indexOf(source);
     if (i >= 0) activeSources.splice(i, 1);
   };
+  return source;
+}
+
+function scheduleStep(step, time) {
+  const vel = state.pattern[step] || 0;
+  if (vel === 0) return;
+  const rootMidi = getTransposedRoot(step);
+  const stepDur = 60 / state.bpm / 4;
+  playBassNote(time, rootMidi, vel * 1.27, stepDur * 1.4);
 }
 
 function scheduler() {
@@ -149,8 +156,7 @@ function scheduler() {
 }
 
 function start() {
-  if (isPlaying) return;
-  if (!audioCtx) return;
+  if (isPlaying || !audioCtx) return;
   nextStepTime = audioCtx.currentTime + 0.1;
   currentStep = 0;
   isPlaying = true;
@@ -164,8 +170,10 @@ function stop() {
   if (timerId) clearInterval(timerId);
   timerId = null;
   isPlaying = false;
-  activeSources.forEach(s => { try { s.stop(); } catch(e){} });
+  activeSources.forEach(s => { try { s.stop(); } catch(e) {} });
   activeSources = [];
+  midiNotes.forEach(s => { try { s.stop(); } catch(e) {} });
+  midiNotes.clear();
   document.getElementById('play').disabled = false;
   document.getElementById('stop').disabled = true;
   document.getElementById('playhead').style.width = '0%';
@@ -174,10 +182,10 @@ function stop() {
 
 function updatePlayhead() {
   if (!isPlaying || !audioCtx) return;
-  const totalSteps = state.bars * 16;
-  const stepDur = 60 / state.bpm / 4;
-  const elapsed = audioCtx.currentTime - (nextStepTime - currentStep * stepDur);
-  const progress = (elapsed / (totalSteps * stepDur)) % 1;
+  const totalDur = state.bars * 4 * 60 / state.bpm;
+  const startTime = nextStepTime - currentStep * (60 / state.bpm / 4);
+  const elapsed = Math.max(0, audioCtx.currentTime - startTime);
+  const progress = (elapsed / totalDur) % 1;
   document.getElementById('playhead').style.width = (progress * 100) + '%';
   playheadRaf = requestAnimationFrame(updatePlayhead);
 }
@@ -188,74 +196,74 @@ async function exportWav(withTail = false) {
   const bars = state.bars;
   const bpm = state.bpm;
   const totalSamples = Math.round(bars * 4 * 60 / bpm * SAMPLE_RATE);
-  const tailSamples = SAMPLE_RATE * 1.5; // ring-out
-  const offline = new OfflineAudioContext(2, totalSamples + tailSamples, SAMPLE_RATE);
+  const tailExtra = SAMPLE_RATE * 1.8;
+  const offline = new OfflineAudioContext(2, totalSamples + tailExtra, SAMPLE_RATE);
 
   const oComp = offline.createDynamicsCompressor();
   oComp.threshold.value = -1;
   oComp.ratio.value = 20;
-  const oBassGain = offline.createGain();
-  oBassGain.gain.value = state.gain;
   const oFilter = offline.createBiquadFilter();
   oFilter.type = 'lowpass';
   oFilter.frequency.value = state.filterFreq;
-  oBassGain.connect(oFilter);
   oFilter.connect(oComp);
   oComp.connect(offline.destination);
 
   let t = 0;
+  const stepDur = 60 / bpm / 4;
   for (let step = 0; step < bars * 16; step++) {
     const vel = state.pattern[step] || 0;
     if (vel > 0 && !state.mute) {
-      const chord = getChordAtStep(step);
-      const rootMidi = parseChord(chord);
+      const rootMidi = getTransposedRoot(step);
       const sample = closestBassSample(rootMidi);
       if (buffers[sample.name]) {
         const src = offline.createBufferSource();
         src.buffer = buffers[sample.name];
         src.detune.value = sample.detune;
         const g = offline.createGain();
-        const env = vel / 100;
+        const env = (vel / 100) * state.gain;
+        const noteLen = stepDur * 1.4;
         g.gain.setValueAtTime(0, t);
-        g.gain.linearRampToValueAtTime(env * state.gain, t + 0.01);
-        const stepDur = 60 / bpm / 4;
-        const noteLen = stepDur * 1.5;
-        g.gain.setValueAtTime(env * state.gain, t + noteLen - 0.02);
+        g.gain.linearRampToValueAtTime(env, t + 0.008);
+        g.gain.setValueAtTime(env, t + noteLen - 0.012);
         g.gain.linearRampToValueAtTime(0, t + noteLen);
         src.connect(g);
         g.connect(oFilter);
         src.start(t);
-        src.stop(t + noteLen + 0.05);
+        src.stop(t + noteLen + 0.03);
       }
     }
-    t += 60 / bpm / 4;
+    t += stepDur;
   }
 
   const rendered = await offline.startRendering();
   const ch0 = rendered.getChannelData(0);
-  const main = ch0.subarray(0, totalSamples);
-  const tail = ch0.subarray(totalSamples);
-  for (let i = 0; i < Math.min(tail.length, totalSamples); i++) {
-    main[i] += tail[i];
-  }
-  // Peak ≤ -1 dBFS
-  let peak = 0;
-  for (let i = 0; i < main.length; i++) peak = Math.max(peak, Math.abs(main[i]));
-  const scale = peak > 0.891 ? 0.891 / peak : 1;
-  for (let i = 0; i < main.length; i++) main[i] *= scale;
+  const mainLen = withTail ? Math.min(ch0.length, totalSamples + SAMPLE_RATE) : totalSamples;
 
-  const wav = audioBufferToWav(rendered, totalSamples, scale);
+  if (!withTail) {
+    const tail = ch0.subarray(totalSamples);
+    for (let i = 0; i < Math.min(tail.length, totalSamples); i++) {
+      ch0[i] += tail[i] * 0.7;
+    }
+  }
+
+  // Peak normalize ≤ -1 dBFS
+  let peak = 0;
+  for (let i = 0; i < mainLen; i++) peak = Math.max(peak, Math.abs(ch0[i]));
+  const scale = peak > 0.891 ? 0.891 / peak : 1;
+  for (let i = 0; i < mainLen; i++) ch0[i] *= scale;
+
+  const wav = audioBufferToWav(ch0, mainLen, 1);
   const blob = new Blob([wav], { type: 'audio/wav' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `BassForge-bass-${bpm}bpm-${state.key}${withTail ? '-with-tail' : ''}.wav`;
   a.click();
-  status.textContent = `Exported ${totalSamples} samples (exact). First transient at sample 0.`;
+
+  status.textContent = `Exported ${mainLen} samples. Exact loop length ${totalSamples}. Peak normalized. First transient at sample 0.`;
 }
 
-function audioBufferToWav(buffer, length, scale) {
+function audioBufferToWav(channelData, length, /* unused */) {
   const numChannels = 2;
-  const sampleRate = SAMPLE_RATE;
   const bytesPerSample = 3;
   const blockAlign = numChannels * bytesPerSample;
   const dataSize = length * blockAlign;
@@ -268,33 +276,29 @@ function audioBufferToWav(buffer, length, scale) {
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true);
   view.setUint16(22, numChannels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint32(24, SAMPLE_RATE, true);
+  view.setUint32(28, SAMPLE_RATE * blockAlign, true);
   view.setUint16(32, blockAlign, true);
   view.setUint16(34, 24, true);
   writeString(view, 36, 'data');
   view.setUint32(40, dataSize, true);
-  const ch = buffer.getChannelData(0);
+
   let offset = 44;
   for (let i = 0; i < length; i++) {
-    const s = Math.max(-1, Math.min(1, ch[i] * scale));
+    const s = Math.max(-1, Math.min(1, channelData[i]));
     const int = Math.floor(s * 0x7FFFFF);
-    view.setUint8(offset, int & 0xFF);
-    view.setUint8(offset + 1, (int >> 8) & 0xFF);
-    view.setUint8(offset + 2, (int >> 16) & 0xFF);
-    offset += 3;
-    view.setUint8(offset, int & 0xFF);
-    view.setUint8(offset + 1, (int >> 8) & 0xFF);
-    view.setUint8(offset + 2, (int >> 16) & 0xFF);
-    offset += 3;
+    for (let c = 0; c < 2; c++) {
+      view.setUint8(offset, int & 0xFF);
+      view.setUint8(offset + 1, (int >> 8) & 0xFF);
+      view.setUint8(offset + 2, (int >> 16) & 0xFF);
+      offset += 3;
+    }
   }
   return view.buffer;
 }
 
 function writeString(view, offset, string) {
-  for (let i = 0; i < string.length; i++) {
-    view.setUint8(offset + i, string.charCodeAt(i));
-  }
+  for (let i = 0; i < string.length; i++) view.setUint8(offset + i, string.charCodeAt(i));
 }
 
 function exportMidi() {
@@ -302,50 +306,64 @@ function exportMidi() {
   const ticksPerBeat = 480;
   const stepTicks = ticksPerBeat / 4;
   const usPerBeat = Math.round(60000000 / bpm);
-  let track = [];
-  track.push(0x00, 0xFF, 0x51, 0x03, (usPerBeat >> 16) & 0xFF, (usPerBeat >> 8) & 0xFF, usPerBeat & 0xFF);
+
+  const events = [];
+  // Tempo
+  events.push({ tick: 0, data: [0xFF, 0x51, 0x03, (usPerBeat >> 16) & 0xFF, (usPerBeat >> 8) & 0xFF, usPerBeat & 0xFF] });
   // Time signature 4/4
-  track.push(0x00, 0xFF, 0x58, 0x04, 0x04, 0x02, 0x18, 0x08);
-  let lastTick = 0;
+  events.push({ tick: 0, data: [0xFF, 0x58, 0x04, 0x04, 0x02, 0x18, 0x08] });
+
   for (let step = 0; step < state.bars * 16; step++) {
     const vel = state.pattern[step] || 0;
     if (vel > 0 && !state.mute) {
-      const chord = getChordAtStep(step);
-      const midiNote = parseChord(chord);
-      const delta = step * stepTicks - lastTick;
-      track.push(...varLen(delta), 0x90, midiNote, vel);
-      track.push(...varLen(Math.round(stepTicks * 1.5)), 0x80, midiNote, 0);
-      lastTick = step * stepTicks + Math.round(stepTicks * 1.5);
+      const midiNote = getTransposedRoot(step);
+      const tick = step * stepTicks;
+      const offTick = tick + Math.round(stepTicks * 1.4);
+      events.push({ tick, data: [0x90, midiNote, Math.min(127, vel)] });
+      events.push({ tick: offTick, data: [0x80, midiNote, 0] });
     }
   }
-  track.push(0x00, 0xFF, 0x2F, 0x00);
+  events.push({ tick: state.bars * 16 * stepTicks, data: [0xFF, 0x2F, 0x00] });
+
+  events.sort((a, b) => a.tick - b.tick);
+
+  let track = [];
+  let lastTick = 0;
+  for (const ev of events) {
+    const delta = ev.tick - lastTick;
+    track.push(...varLen(delta), ...ev.data);
+    lastTick = ev.tick;
+  }
+
   const trackLen = track.length;
   const file = new Uint8Array(14 + 8 + trackLen);
   file.set([0x4D, 0x54, 0x68, 0x64, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x01, 0x01, 0xE0], 0);
   file.set([0x4D, 0x54, 0x72, 0x6B, (trackLen >> 24) & 0xFF, (trackLen >> 16) & 0xFF, (trackLen >> 8) & 0xFF, trackLen & 0xFF], 14);
   file.set(track, 22);
+
   const blob = new Blob([file], { type: 'audio/midi' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `BassForge-bass-${bpm}bpm-${state.key}.mid`;
   a.click();
+  document.getElementById('status').textContent = 'MIDI exported (tempo + 4/4 + bass track).';
 }
 
 function varLen(value) {
   const bytes = [];
   let v = value;
   bytes.unshift(v & 0x7F);
-  while (v >>= 7) {
-    bytes.unshift((v & 0x7F) | 0x80);
-  }
+  while (v >>= 7) bytes.unshift((v & 0x7F) | 0x80);
   return bytes;
 }
 
 function initPattern() {
   const total = state.bars * 16;
   state.pattern = new Array(total).fill(0);
+  // Stronger root + light offbeats
   for (let i = 0; i < total; i += 4) state.pattern[i] = 100;
-  for (let i = 2; i < total; i += 8) state.pattern[i] = 70;
+  for (let i = 2; i < total; i += 8) state.pattern[i] = 65;
+  for (let i = 6; i < total; i += 16) state.pattern[i] = 40;
   renderGrids();
 }
 
@@ -391,7 +409,7 @@ function loadState() {
   if (saved) {
     const s = JSON.parse(saved);
     Object.assign(state, s);
-    if (s.chords) state.chords = s.chords.split(/\s+/);
+    if (typeof s.chords === 'string') state.chords = s.chords.split(/\s+/);
     document.getElementById('bpm').value = state.bpm;
     document.getElementById('key').value = state.key;
     document.getElementById('chords').value = state.chords.join(' ');
@@ -407,7 +425,6 @@ async function initAudio() {
     return;
   }
   audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: SAMPLE_RATE });
-  masterGain = audioCtx.createGain();
   compressor = audioCtx.createDynamicsCompressor();
   compressor.threshold.value = -6;
   compressor.knee.value = 10;
@@ -424,7 +441,7 @@ async function initAudio() {
   compressor.connect(audioCtx.destination);
   await decodeAll();
   document.getElementById('tap-overlay').style.display = 'none';
-  document.getElementById('status').textContent = 'Ready. Pattern loaded. Play or edit steps.';
+  document.getElementById('status').textContent = 'Ready. Pattern loaded. Play, edit steps, or use MIDI keyboard.';
 }
 
 document.getElementById('tap-overlay').onclick = initAudio;
@@ -447,11 +464,22 @@ document.addEventListener('visibilitychange', () => {
 
 if (navigator.requestMIDIAccess) {
   navigator.requestMIDIAccess().then(access => {
-    document.getElementById('midi-status').textContent = 'MIDI: connected';
+    document.getElementById('midi-status').textContent = 'MIDI: connected (live instrument)';
     for (const input of access.inputs.values()) {
       input.onmidimessage = (msg) => {
-        if (msg.data[0] === 0x90 && msg.data[2] > 0) {
-          document.getElementById('midi-status').textContent = `MIDI note ${msg.data[1]}`;
+        const [status, note, vel] = msg.data;
+        if (status === 0x90 && vel > 0) {
+          if (audioCtx && audioCtx.state === 'running') {
+            const src = playBassNote(audioCtx.currentTime, note, vel, 1.2);
+            if (src) midiNotes.set(note, src);
+          }
+          document.getElementById('midi-status').textContent = `MIDI note ${note} vel ${vel}`;
+        } else if (status === 0x80 || (status === 0x90 && vel === 0)) {
+          const src = midiNotes.get(note);
+          if (src) {
+            try { src.stop(); } catch(e) {}
+            midiNotes.delete(note);
+          }
         }
       };
     }
